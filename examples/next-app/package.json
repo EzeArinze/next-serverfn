@@ -1,0 +1,23 @@
+{
+  "name": "next-fn-example",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -p 3123",
+    "e2e": "node e2e.cjs"
+  },
+  "dependencies": {
+    "next-fn": "file:../..",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3",
+    "@types/react": "^19",
+    "@types/node": "^22",
+    "playwright": "*"
+  }
+}

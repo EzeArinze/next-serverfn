@@ -1,0 +1,75 @@
+{
+  "name": "next-fn",
+  "version": "0.1.0",
+  "description": "Type-safe, validated server functions for Next.js. Pass a schema, write plain business logic: redirect, revalidate and \"use cache\" just work.",
+  "license": "MIT",
+  "author": "[YOUR NAME OR ORGANIZATION]",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YOUR_GITHUB_USERNAME/next-fn.git"
+  },
+  "homepage": "https://github.com/YOUR_GITHUB_USERNAME/next-fn#readme",
+  "bugs": "https://github.com/YOUR_GITHUB_USERNAME/next-fn/issues",
+  "keywords": [
+    "nextjs",
+    "server-actions",
+    "server-functions",
+    "zod",
+    "valibot",
+    "arktype",
+    "standard-schema",
+    "validation",
+    "use-cache"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.cts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run test && npm run build",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run check"
+  },
+  "peerDependencies": {
+    "next": ">=15.0.0"
+  },
+  "dependencies": {
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "arktype": "^3.0.6",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsdown": "0.23.9",
+    "typescript": "^7.0.2",
+    "valibot": "^1.6.0",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}
