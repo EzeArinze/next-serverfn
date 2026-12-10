@@ -1,5 +1,5 @@
 {
-  "name": "next-fn-example",
+  "name": "next-serverfn-example",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,7 +8,7 @@
     "e2e": "node e2e.cjs"
   },
   "dependencies": {
-    "next-fn": "file:../..",
+    "next-serverfn": "file:../..",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

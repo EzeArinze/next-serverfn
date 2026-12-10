@@ -21,6 +21,7 @@
     "validation",
     "use-cache"
   ],
+  "packageManager": "pnpm@12.18.0",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -50,7 +51,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "pnpm run typecheck && pnpm run test && pnpm run build",
-    "prepare": "pnpm run build",
+    "prepare": "tsdown",
     "prepublishOnly": "pnpm run check"
   },
   "peerDependencies": {
@@ -60,7 +61,7 @@
     "server-only": "^0.0.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^22",
     "@types/react": "^19.3.3",
     "arktype": "^3.0.6",
     "next": "^16.5.1",

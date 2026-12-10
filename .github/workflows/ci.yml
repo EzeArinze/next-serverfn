@@ -13,15 +13,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6 # pnpm version comes from "packageManager" in package.json
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npx --yes @arethetypeswrong/cli --pack .
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm test
+      - run: pnpm run build
+      - run: pnpm dlx @arethetypeswrong/cli --pack .
 
   next-app:
     # Builds a real Next.js app (Cache Components on) against the packed package
@@ -29,17 +30,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci && npm pack
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile && pnpm pack && mv next-serverfn-*.tgz next-serverfn.tgz
       - working-directory: examples/next-app
         run: |
-          npm install --no-save ../../next-fn-*.tgz
-          npm install
-          npx playwright install --with-deps chromium
-          npm run build
-          (npm start &) && sleep 5
-          npm run e2e | tee e2e.log
+          pnpm add ../../next-serverfn.tgz
+          pnpm exec playwright install --with-deps chromium
+          pnpm run build
+          (pnpm start &) && sleep 5
+          pnpm run e2e | tee e2e.log
           ! grep -q '^FAIL' e2e.log

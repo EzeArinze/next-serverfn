@@ -1,4 +1,4 @@
-# next-fn
+# next-serverfn
 
 Type-safe, validated server functions for Next.js.
 
@@ -11,7 +11,7 @@ Pass a schema and write plain business logic. Everything Next.js gives you still
 - **No runtime dependencies** (only the `server-only` marker)
 
 ```bash
-npm install next-fn
+npm install next-serverfn
 ```
 
 Requires Next.js 15+. Tested on Next.js 16 with Cache Components.
@@ -24,7 +24,7 @@ Requires Next.js 15+. Tested on Next.js 16 with Cache Components.
 // lib/fn.ts
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { serverFn, createMiddleware } from "next-fn";
+import { serverFn, createMiddleware } from "next-serverfn";
 
 export const auth = createMiddleware(async () => {
   const session = await getSession(await cookies());
@@ -32,8 +32,8 @@ export const auth = createMiddleware(async () => {
   return { user: { id: session.user.id, role: session.user.role } }; // merged into ctx
 });
 
-export const fn = serverFn();          // ctx: {}
-export const authedFn = fn.use(auth);  // ctx: { user }
+export const fn = serverFn(); // ctx: {}
+export const authedFn = fn.use(auth); // ctx: { user }
 export const adminFn = authedFn.use(({ ctx }) => {
   if (ctx.user.role !== "admin") redirect("/");
   // return nothing: a pure guard
@@ -82,16 +82,19 @@ const posts = await getLatestPosts(); // no input, no arguments
 import { z } from "zod";
 import { updateTag } from "next/cache";
 import { redirect } from "next/navigation";
-import { ActionError } from "next-fn";
+import { ActionError } from "next-serverfn";
 import { authedFn } from "@/lib/fn";
 
 export const createPost = authedFn
   .input(z.object({ title: z.string().min(3), body: z.string().min(10) }))
   .mutation(async ({ input, ctx }) => {
     const taken = await db.post.findFirst({ where: { title: input.title } });
-    if (taken) throw new ActionError("That title is already taken", "TITLE_TAKEN");
+    if (taken)
+      throw new ActionError("That title is already taken", "TITLE_TAKEN");
 
-    const post = await db.post.create({ data: { ...input, authorId: ctx.user.id } });
+    const post = await db.post.create({
+      data: { ...input, authorId: ctx.user.id },
+    });
     updateTag("posts");
     redirect(`/posts/${post.id}`);
   });
@@ -107,7 +110,9 @@ export function NewPostForm() {
   return (
     <form action={formAction}>
       <input name="title" />
-      {state?.success === false && <p>{state.error.fieldErrors?.title?.[0] ?? state.error.message}</p>}
+      {state?.success === false && (
+        <p>{state.error.fieldErrors?.title?.[0] ?? state.error.message}</p>
+      )}
       <textarea name="body" />
       <button disabled={pending}>Publish</button>
     </form>
@@ -123,10 +128,10 @@ You can also call a mutation directly with an object: `await deletePost({ id })`
 
 Creates a base builder. Builders are immutable, so every method returns a new one and you can safely branch from a shared base.
 
-| Option | Default | |
-|---|---|---|
+| Option           | Default         |                                                                                              |
+| ---------------- | --------------- | -------------------------------------------------------------------------------------------- |
 | `onError(error)` | `console.error` | Called with unexpected mutation errors before they are masked. Use it for logging or Sentry. |
-| `devWarnings` | `true` | In development, warn when a query's `ctx` holds values `"use cache"` can't serialize. |
+| `devWarnings`    | `true`          | In development, warn when a query's `ctx` holds values `"use cache"` can't serialize.        |
 
 ### `.use(middleware)`
 
@@ -138,15 +143,16 @@ Defines a reusable middleware. To require ctx from earlier middleware, annotate 
 
 ```ts
 const requireAdmin = createMiddleware(({ ctx }: { ctx: { user: User } }) => {
-  if (ctx.user.role !== "admin") throw new ActionError("Forbidden", "FORBIDDEN");
+  if (ctx.user.role !== "admin")
+    throw new ActionError("Forbidden", "FORBIDDEN");
 });
 authedFn.use(requireAdmin); // ✅
-fn.use(requireAdmin);       // ❌ type error: no user in ctx
+fn.use(requireAdmin); // ❌ type error: no user in ctx
 ```
 
 ### `.input(schema)`
 
-Optional. Takes any Standard Schema. The handler receives the schema's *output* type, so defaults and transforms are applied. When called with `FormData`, entries are turned into an object first. Repeated keys become arrays, Next's internal `$ACTION_*` fields are dropped, and values stay strings, so use coercion such as `z.coerce.number()`.
+Optional. Takes any Standard Schema. The handler receives the schema's _output_ type, so defaults and transforms are applied. When called with `FormData`, entries are turned into an object first. Repeated keys become arrays, Next's internal `$ACTION_*` fields are dropped, and values stay strings, so use coercion such as `z.coerce.number()`.
 
 Without `.input()`, the function takes no arguments and `input` is `undefined`.
 
@@ -163,14 +169,21 @@ Never throws. The exception is Next.js control flow (`redirect`, `notFound`, `fo
 ```ts
 type ActionResult<T> =
   | { success: true; data: T }
-  | { success: false; error: { code: string; message: string; fieldErrors?: Record<string, string[]> } };
+  | {
+      success: false;
+      error: {
+        code: string;
+        message: string;
+        fieldErrors?: Record<string, string[]>;
+      };
+    };
 ```
 
-| Thrown | Result `code` | `message` |
-|---|---|---|
-| bad input | `VALIDATION_ERROR` | `"Invalid input"` + `fieldErrors` |
-| `new ActionError(msg, code?)` | `code` (default `ACTION_ERROR`) | `msg` |
-| anything else | `INTERNAL_ERROR` | `"Something went wrong"` (real error goes to `onError`) |
+| Thrown                        | Result `code`                   | `message`                                               |
+| ----------------------------- | ------------------------------- | ------------------------------------------------------- |
+| bad input                     | `VALIDATION_ERROR`              | `"Invalid input"` + `fieldErrors`                       |
+| `new ActionError(msg, code?)` | `code` (default `ACTION_ERROR`) | `msg`                                                   |
+| anything else                 | `INTERNAL_ERROR`                | `"Something went wrong"` (real error goes to `onError`) |
 
 Why not throw? In production, Next.js hides the message of any error thrown from a server action. Returning a result is the reliable way to get messages and field errors to the client. `fieldErrors` keys are dot paths (`"address.city"`, `"tags.0"`). Form-level issues use `"_root"`.
 
@@ -195,7 +208,9 @@ export const getPost = fn.input(schema).query(async ({ input }) => {
 });
 
 // Anything behind auth → separate cached function, pass only what it needs
-export const getMyDrafts = authedFn.query(async ({ ctx }) => getDraftsCached(ctx.user.id));
+export const getMyDrafts = authedFn.query(async ({ ctx }) =>
+  getDraftsCached(ctx.user.id),
+);
 
 async function getDraftsCached(userId: string) {
   "use cache";
