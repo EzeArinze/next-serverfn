@@ -3,13 +3,13 @@
   "version": "0.1.0",
   "description": "Type-safe, validated server functions for Next.js. Pass a schema, write plain business logic: redirect, revalidate and \"use cache\" just work.",
   "license": "MIT",
-  "author": "[YOUR NAME OR ORGANIZATION]",
+  "author": "Eze Arinze",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/YOUR_GITHUB_USERNAME/next-serverfn.git"
+    "url": "git+https://github.com/EzeArinze/next-serverfn.git"
   },
-  "homepage": "https://github.com/YOUR_GITHUB_USERNAME/next-serverfn#readme",
-  "bugs": "https://github.com/YOUR_GITHUB_USERNAME/next-serverfn/issues",
+  "homepage": "https://github.com/EzeArinze/next-serverfn#readme",
+  "bugs": "https://github.com/EzeArinze/next-serverfn/issues",
   "keywords": [
     "nextjs",
     "server-actions",
