@@ -1,15 +1,15 @@
 {
-  "name": "next-fn",
+  "name": "next-serverfn",
   "version": "0.1.0",
   "description": "Type-safe, validated server functions for Next.js. Pass a schema, write plain business logic: redirect, revalidate and \"use cache\" just work.",
   "license": "MIT",
   "author": "[YOUR NAME OR ORGANIZATION]",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/YOUR_GITHUB_USERNAME/next-fn.git"
+    "url": "git+https://github.com/YOUR_GITHUB_USERNAME/next-serverfn.git"
   },
-  "homepage": "https://github.com/YOUR_GITHUB_USERNAME/next-fn#readme",
-  "bugs": "https://github.com/YOUR_GITHUB_USERNAME/next-fn/issues",
+  "homepage": "https://github.com/YOUR_GITHUB_USERNAME/next-serverfn#readme",
+  "bugs": "https://github.com/YOUR_GITHUB_USERNAME/next-serverfn/issues",
   "keywords": [
     "nextjs",
     "server-actions",
@@ -49,9 +49,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm run test && npm run build",
-    "prepare": "npm run build",
-    "prepublishOnly": "npm run check"
+    "check": "pnpm run typecheck && pnpm run test && pnpm run build",
+    "prepare": "pnpm run build",
+    "prepublishOnly": "pnpm run check"
   },
   "peerDependencies": {
     "next": ">=15.0.0"
