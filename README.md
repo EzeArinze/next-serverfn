@@ -5,7 +5,7 @@ Type-safe, validated server functions for Next.js.
 Pass a schema and write plain business logic. Everything Next.js gives you still works inside the handler: `redirect()`, `notFound()`, `revalidatePath()`, `updateTag()`, `cookies()`, and `"use cache"`.
 
 - **Any validation library**: Zod, Valibot, ArkType, or anything that implements [Standard Schema](https://standardschema.dev)
-- **Middleware with typed `ctx`**: auth, guards, rate limits
+- **Middleware with typed `ctx`**: auth, guards, logging, error mapping. Each middleware wraps the handler with `next()`
 - **`.query()` for reads**: returns data directly and can use `"use cache"`
 - **`.mutation()` for writes**: returns `{ success, data | error }`, works with `<form action>` and `useActionState`
 - **No runtime dependencies** (only the `server-only` marker)
@@ -26,17 +26,17 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { serverFn, createMiddleware } from "next-serverfn";
 
-export const auth = createMiddleware(async () => {
+export const auth = createMiddleware(async ({ next }) => {
   const session = await getSession(await cookies());
   if (!session) redirect("/login");
-  return { user: { id: session.user.id, role: session.user.role } }; // merged into ctx
+  return next({ ctx: { user: { id: session.user.id, role: session.user.role } } }); // merged into ctx
 });
 
 export const fn = serverFn(); // ctx: {}
 export const authedFn = fn.use(auth); // ctx: { user }
-export const adminFn = authedFn.use(({ ctx }) => {
+export const adminFn = authedFn.use(async ({ ctx, next }) => {
   if (ctx.user.role !== "admin") redirect("/");
-  // return nothing: a pure guard
+  return next(); // a pure guard: ctx unchanged
 });
 ```
 
@@ -135,16 +135,50 @@ Creates a base builder. Builders are immutable, so every method returns a new on
 
 ### `.use(middleware)`
 
-The middleware receives `{ ctx }`. Whatever object it returns is merged into `ctx`. If it returns nothing, `ctx` is unchanged. Middleware can throw, `redirect()`, or `notFound()`. It runs in order, before validation, on every call.
+A middleware receives `{ ctx, next }` and wraps everything after it: later middleware, validation and the handler.
+
+- **`return next()`** continues with `ctx` unchanged.
+- **`return next({ ctx: { ... } })`** continues and merges those values into `ctx` (later keys override earlier ones).
+- **Code after `await next()`** runs after the handler. `result.data` holds the handler's return value, read-only.
+- **To stop**, throw (e.g. an `ActionError`), or call `redirect()` / `notFound()`.
+
+Middleware runs in the order added, on every call. Validation runs after all middleware, so unauthenticated requests are rejected before parsing, and a `ValidationError` passes back out through each middleware's `next()`.
+
+Each middleware must call `next()` exactly once and return what it returns. Returning a plain object or forgetting `return` is a type error. If it slips through anyway (e.g. via a cast), the call fails with a clear `[next-serverfn]` error naming the middleware's position.
+
+```ts
+// Runs code after the handler
+const timing = createMiddleware(async ({ next }) => {
+  const start = performance.now(); // not Date.now(): Cache Components flags it during prerender
+  const result = await next();
+  console.log(`took ${performance.now() - start}ms`);
+  return result;
+});
+
+// Catches handler errors and turns them into user-safe ones
+const mapDbErrors = createMiddleware(async ({ next }) => {
+  try {
+    return await next();
+  } catch (error) {
+    unstable_rethrow(error); // from "next/navigation": let redirect()/notFound() through
+    if (isUniqueViolation(error)) throw new ActionError("Already exists", "DUPLICATE");
+    throw error;
+  }
+});
+```
+
+**If a middleware catches errors from `next()`, call `unstable_rethrow(error)` first.** `redirect()` and `notFound()` work by throwing, so a catch block that swallows everything would swallow them too.
 
 ### `createMiddleware(fn)`
 
-Defines a reusable middleware. To require ctx from earlier middleware, annotate the parameter:
+Defines a reusable middleware with typed `ctx` and `next`. To require ctx from earlier middleware, annotate the options with `MiddlewareOptions`:
 
 ```ts
-const requireAdmin = createMiddleware(({ ctx }: { ctx: { user: User } }) => {
-  if (ctx.user.role !== "admin")
-    throw new ActionError("Forbidden", "FORBIDDEN");
+import { createMiddleware, type MiddlewareOptions } from "next-serverfn";
+
+const requireAdmin = createMiddleware(async ({ ctx, next }: MiddlewareOptions<{ user: User }>) => {
+  if (ctx.user.role !== "admin") throw new ActionError("Forbidden", "FORBIDDEN");
+  return next();
 });
 authedFn.use(requireAdmin); // ✅
 fn.use(requireAdmin); // ❌ type error: no user in ctx
@@ -220,7 +254,10 @@ async function getDraftsCached(userId: string) {
 }
 ```
 
-Middleware and validation always run outside the cache, so auth checks are never served from cache. Middleware that reads `cookies()` or `headers()` makes the query depend on request data, so render it inside `<Suspense>`.
+**Middleware runs outside the cache.** Only the handler body is cached, so middleware and validation run on every call and auth checks are never served from cache. The flip side: anything slow or uncached in middleware runs every time, even when the handler is a cache hit. In a component Next prerenders, that shows up as "Next.js encountered uncached data during prerendering". Fix it the same way as any uncached read:
+
+- Middleware that reads `cookies()` or `headers()` (real auth) makes the query request-specific, so render the component that calls it inside `<Suspense>`.
+- Middleware that fetches data that is the same for everyone: move that fetch into its own `"use cache"` function and call it from the middleware.
 
 Don't use `"use cache"` in mutations.
 

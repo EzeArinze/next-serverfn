@@ -2,20 +2,14 @@ import { unstable_rethrow } from "next/navigation";
 import type { StandardSchemaV1 } from "./standard-schema";
 import { ActionError, type ActionResult, ValidationError } from "./errors";
 import { findUnserializable, formDataToObject, isFormData } from "./utils";
+import { type Middleware, runChain } from "./chain";
 
 /* ---------------------------------- types --------------------------------- */
 
 type Simplify<T> = { [K in keyof T]: T[K] } & {};
 
-/** What a middleware returns is merged into ctx. Returning nothing leaves ctx unchanged. */
-type Merge<TCtx, TAdd> = TAdd extends object
-  ? Simplify<Omit<TCtx, keyof TAdd> & TAdd>
-  : TCtx;
-
-export type Middleware<
-  TCtxIn extends object = {},
-  TCtxAdd extends object | void = object | void,
-> = (opts: { ctx: TCtxIn }) => TCtxAdd | Promise<TCtxAdd>;
+/** The ctx a middleware passes to next() is merged over the ctx so far. */
+type Merge<TCtx, TAdd> = Simplify<Omit<TCtx, keyof TAdd> & TAdd>;
 
 type NoSchema = undefined;
 type AnySchema = StandardSchemaV1 | NoSchema;
@@ -87,24 +81,21 @@ interface Def {
 
 // Deliberately deterministic: no Date.now / Math.random / crypto, and no
 // cookies()/headers(), so it never interferes with prerendering or "use cache".
-async function run(
+async function validate(def: Def, rawInput: unknown): Promise<unknown> {
+  if (!def.schema) return undefined;
+  const raw = isFormData(rawInput) ? formDataToObject(rawInput) : rawInput;
+  const result = await def.schema["~standard"].validate(raw);
+  if (result.issues) throw new ValidationError(result.issues);
+  return result.value;
+}
+
+/** Middleware chain → validation → handler. Validation runs after all middleware. */
+function execute<TOut>(
   def: Def,
   rawInput: unknown,
-): Promise<{ input: unknown; ctx: Record<string, unknown> }> {
-  let ctx: Record<string, unknown> = {};
-  for (const mw of def.middlewares) {
-    const add = await mw({ ctx });
-    if (add && typeof add === "object") ctx = { ...ctx, ...add };
-  }
-
-  let input: unknown = undefined;
-  if (def.schema) {
-    const raw = isFormData(rawInput) ? formDataToObject(rawInput) : rawInput;
-    const result = await def.schema["~standard"].validate(raw);
-    if (result.issues) throw new ValidationError(result.issues);
-    input = result.value;
-  }
-  return { input, ctx };
+  invoke: (input: unknown, ctx: Record<string, unknown>) => TOut | Promise<TOut>,
+): Promise<TOut> {
+  return runChain(def.middlewares, async (ctx) => invoke(await validate(def, rawInput), ctx)) as Promise<TOut>;
 }
 
 function isDev(): boolean {
@@ -124,11 +115,12 @@ export class ServerFnBuilder<TCtx extends object, S extends AnySchema> {
   }
 
   /**
-   * Add middleware. The object it returns is merged into `ctx`; return nothing
-   * for a pure guard. It can throw, or call `redirect()`/`notFound()`.
-   * Runs before validation, in the order added.
+   * Add middleware. It wraps everything after it: call `next()` (optionally
+   * `next({ ctx: { ... } })` to add to ctx) exactly once and return its result.
+   * Code after `await next()` runs after the handler. It can also throw, or
+   * call `redirect()`/`notFound()`. Runs in the order added, before validation.
    */
-  use<TAdd extends object | void>(
+  use<TAdd extends object>(
     middleware: Middleware<TCtx, TAdd>,
   ): ServerFnBuilder<Merge<TCtx, TAdd>, S> {
     return new ServerFnBuilder({
@@ -155,22 +147,22 @@ export class ServerFnBuilder<TCtx extends object, S extends AnySchema> {
   query<TOut>(handler: Handler<TCtx, S, TOut>): Query<QueryArgs<S>, TOut> {
     const def = this.#def;
     let warned = false;
-    return async (...args: unknown[]) => {
-      const { input, ctx } = await run(def, args[0]);
-      if (!warned && def.options.devWarnings !== false && isDev()) {
-        const bad = findUnserializable(ctx, "ctx");
-        if (bad) {
-          warned = true;
-          console.warn(
-            `[next-serverfn] ${bad} is not plain data. If this query uses "use cache" inline, ` +
-              `Next.js can't serialize it into the cache key. Move the cached part into a ` +
-              `separate function and pass only what it needs (e.g. an id). ` +
-              `Silence with serverFn({ devWarnings: false }).`,
-          );
+    return (...args: unknown[]) =>
+      execute(def, args[0], (input, ctx) => {
+        if (!warned && def.options.devWarnings !== false && isDev()) {
+          const bad = findUnserializable(ctx, "ctx");
+          if (bad) {
+            warned = true;
+            console.warn(
+              `[next-serverfn] ${bad} is not plain data. If this query uses "use cache" inline, ` +
+                `Next.js can't serialize it into the cache key. Move the cached part into a ` +
+                `separate function and pass only what it needs (e.g. an id). ` +
+                `Silence with serverFn({ devWarnings: false }).`,
+            );
+          }
         }
-      }
-      return handler({ input: input as OutputOf<S>, ctx: ctx as TCtx });
-    };
+        return handler({ input: input as OutputOf<S>, ctx: ctx as TCtx });
+      });
   }
 
   /**
@@ -190,11 +182,9 @@ export class ServerFnBuilder<TCtx extends object, S extends AnySchema> {
       // useActionState / form action with prev state: (prevState, formData)
       const raw = args.length >= 2 && isFormData(args[1]) ? args[1] : args[0];
       try {
-        const { input, ctx } = await run(def, raw);
-        const data = await handler({
-          input: input as OutputOf<S>,
-          ctx: ctx as TCtx,
-        });
+        const data = await execute(def, raw, (input, ctx) =>
+          handler({ input: input as OutputOf<S>, ctx: ctx as TCtx }),
+        );
         return { success: true, data };
       } catch (err) {
         unstable_rethrow(err);
@@ -236,15 +226,4 @@ export function serverFn(
   options: ServerFnOptions = {},
 ): ServerFnBuilder<{}, NoSchema> {
   return new ServerFnBuilder({ middlewares: [], schema: undefined, options });
-}
-
-/**
- * Define a reusable middleware. To require ctx from earlier middleware,
- * annotate it: `createMiddleware(({ ctx }: { ctx: { user: User } }) => ...)`.
- */
-export function createMiddleware<
-  TCtxIn extends object = {},
-  TCtxAdd extends object | void = void,
->(middleware: Middleware<TCtxIn, TCtxAdd>): Middleware<TCtxIn, TCtxAdd> {
-  return middleware;
 }
