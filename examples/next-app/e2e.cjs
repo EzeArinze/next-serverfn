@@ -31,6 +31,10 @@ const check = (name, ok, extra = "") => results.push(`${ok ? "PASS" : "FAIL"} ${
   await page.waitForFunction(() => document.querySelector("#error")?.getAttribute("data-code") === "TITLE_TAKEN", null, { timeout: 10000 }).catch(() => {});
   check("ActionError code + message reach client", (await page.getAttribute("#error", "data-code")) === "TITLE_TAKEN", await page.textContent("#error"));
 
+  await submit("dupe");
+  await page.waitForFunction(() => document.querySelector("#error")?.getAttribute("data-code") === "DUPLICATE", null, { timeout: 10000 }).catch(() => {});
+  check("wrapping middleware maps handler error to ActionError", (await page.getAttribute("#error", "data-code")) === "DUPLICATE", await page.textContent("#error"));
+
   await submit("boom");
   await page.waitForFunction(() => document.querySelector("#error")?.getAttribute("data-code") === "INTERNAL_ERROR", null, { timeout: 10000 }).catch(() => {});
   const boomText = await page.textContent("#error");
