@@ -1,6 +1,6 @@
 {
   "name": "next-serverfn",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Type-safe, validated server functions for Next.js. Pass a schema, write plain business logic: redirect, revalidate and \"use cache\" just work.",
   "license": "MIT",
   "author": "Eze Arinze",
