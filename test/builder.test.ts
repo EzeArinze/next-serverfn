@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as v from "valibot";
 import { type } from "arktype";
-import { notFound, redirect } from "next/navigation";
+import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { ActionError, ValidationError, createMiddleware, serverFn } from "../src/index";
 
 const fn = serverFn();
@@ -18,21 +18,22 @@ describe("middleware / ctx", () => {
     expect(await q()).toEqual({});
   });
 
-  it("merges middleware results in order; void middleware leaves ctx unchanged", async () => {
+  it("merges next({ ctx }) in order; next() without ctx leaves it unchanged", async () => {
     const order: string[] = [];
-    const auth = createMiddleware(() => {
+    const auth = createMiddleware(async ({ next }) => {
       order.push("auth");
-      return { user: { id: "u1", role: "admin" as const } };
+      return next({ ctx: { user: { id: "u1", role: "admin" as const } } });
     });
     const q = fn
       .use(auth)
-      .use(({ ctx }) => {
+      .use(async ({ ctx, next }) => {
         order.push("guard");
         expect(ctx.user.id).toBe("u1");
+        return next();
       })
-      .use(async ({ ctx }) => {
+      .use(async ({ ctx, next }) => {
         order.push("org");
-        return { orgId: `org-of-${ctx.user.id}` };
+        return next({ ctx: { orgId: `org-of-${ctx.user.id}` } });
       })
       .query(({ ctx }) => ctx);
 
@@ -40,9 +41,52 @@ describe("middleware / ctx", () => {
     expect(order).toEqual(["auth", "guard", "org"]);
   });
 
+  it("wraps the handler: code after next() runs after it and sees its result", async () => {
+    const log: string[] = [];
+    const q = fn
+      .use(async ({ next }) => {
+        log.push("before");
+        const result = await next();
+        log.push(`after:${String(result.data)}`);
+        return result;
+      })
+      .query(() => {
+        log.push("handler");
+        return "done";
+      });
+    expect(await q()).toBe("done");
+    expect(log).toEqual(["before", "handler", "after:done"]);
+  });
+
+  it("validation runs inside the chain, so middleware sees ValidationError", async () => {
+    let seen: unknown;
+    const q = fn
+      .use(async ({ next }) => {
+        try {
+          return await next();
+        } catch (e) {
+          seen = e;
+          throw e;
+        }
+      })
+      .input(z.object({ id: z.string() }))
+      .query(() => "never");
+    await expect(q({ id: 1 as unknown as string })).rejects.toBeInstanceOf(ValidationError);
+    expect(seen).toBeInstanceOf(ValidationError);
+  });
+
+  it("reports middleware that forgets to return next()", async () => {
+    const q = fn
+      .use((async ({ next }: { next: () => Promise<unknown> }) => {
+        await next();
+      }) as never)
+      .query(() => 1);
+    await expect(q()).rejects.toThrow("must return the result of next()");
+  });
+
   it("runs middleware before validation", async () => {
     const q = fn
-      .use(() => {
+      .use(async () => {
         throw new Error("unauthorized");
       })
       .input(z.object({ id: z.string() }))
@@ -52,14 +96,14 @@ describe("middleware / ctx", () => {
   });
 
   it("builders are immutable", async () => {
-    const base = fn.use(() => ({ a: 1 }));
-    base.use(() => ({ b: 2 }));
+    const base = fn.use(async ({ next }) => next({ ctx: { a: 1 } }));
+    base.use(async ({ next }) => next({ ctx: { b: 2 } }));
     expect(await base.query(({ ctx }) => ctx)()).toEqual({ a: 1 });
   });
 
   it("runs middleware fresh on every call", async () => {
     let n = 0;
-    const q = fn.use(() => ({ n: ++n })).query(({ ctx }) => ctx.n);
+    const q = fn.use(async ({ next }) => next({ ctx: { n: ++n } })).query(({ ctx }) => ctx.n);
     expect(await q()).toBe(1);
     expect(await q()).toBe(2);
   });
@@ -117,7 +161,7 @@ describe("dev warning for non-serializable ctx", () => {
   it("warns once in development, with the offending path", async () => {
     vi.stubEnv("NODE_ENV", "development");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const q = fn.use(() => ({ db: new Db() })).query(() => 1);
+    const q = fn.use(async ({ next }) => next({ ctx: { db: new Db() } })).query(() => 1);
     await q();
     await q();
     expect(warn).toHaveBeenCalledTimes(1);
@@ -127,10 +171,12 @@ describe("dev warning for non-serializable ctx", () => {
   it("is silent for plain ctx, in production, or when disabled", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("NODE_ENV", "development");
-    await fn.use(() => ({ user: { id: "1" } })).query(() => 1)();
-    await serverFn({ devWarnings: false }).use(() => ({ db: new Db() })).query(() => 1)();
+    await fn.use(async ({ next }) => next({ ctx: { user: { id: "1" } } })).query(() => 1)();
+    await serverFn({ devWarnings: false })
+      .use(async ({ next }) => next({ ctx: { db: new Db() } }))
+      .query(() => 1)();
     vi.stubEnv("NODE_ENV", "production");
-    await fn.use(() => ({ db: new Db() })).query(() => 1)();
+    await fn.use(async ({ next }) => next({ ctx: { db: new Db() } })).query(() => 1)();
     expect(warn).not.toHaveBeenCalled();
   });
 });
@@ -173,7 +219,7 @@ describe("mutation", () => {
     expect(await m()).toEqual({ success: false, error: { code: "TITLE_TAKEN", message: "Title taken" } });
 
     const guarded = fn
-      .use(() => {
+      .use(async () => {
         throw new ActionError("Not allowed", "FORBIDDEN");
       })
       .mutation(() => "never");
@@ -212,11 +258,51 @@ describe("mutation", () => {
     await expect(r()).rejects.toMatchObject({ digest: expect.stringContaining("NEXT_REDIRECT") });
 
     const nf = fn
-      .use(() => {
+      .use(async () => {
         notFound();
       })
       .mutation(() => "never");
     await expect(nf()).rejects.toMatchObject({ digest: expect.stringContaining("404") });
+
+    // passes through wrapping middleware that doesn't catch
+    const wrapped = fn.use(async ({ next }) => next()).mutation(() => redirect("/x"));
+    await expect(wrapped()).rejects.toMatchObject({ digest: expect.stringContaining("NEXT_REDIRECT") });
+  });
+
+  it("middleware can map handler errors to ActionError (and let redirect through)", async () => {
+    const mapDbErrors = createMiddleware(async ({ next }) => {
+      try {
+        return await next();
+      } catch (e) {
+        unstable_rethrow(e);
+        if (e instanceof Error && e.message.includes("unique")) {
+          throw new ActionError("Already exists", "DUPLICATE");
+        }
+        throw e;
+      }
+    });
+    const onError = vi.fn();
+    const m = serverFn({ onError })
+      .use(mapDbErrors)
+      .input(z.object({ mode: z.string() }))
+      .mutation(({ input }) => {
+        if (input.mode === "dupe") throw new Error("unique constraint failed");
+        if (input.mode === "redirect") redirect("/done");
+        return "ok";
+      });
+    expect(await m({ mode: "dupe" })).toEqual({ success: false, error: { code: "DUPLICATE", message: "Already exists" } });
+    expect(await m({ mode: "fine" })).toEqual({ success: true, data: "ok" });
+    await expect(m({ mode: "redirect" })).rejects.toMatchObject({ digest: expect.stringContaining("NEXT_REDIRECT") });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("reports middleware misuse as INTERNAL_ERROR with a clear message to onError", async () => {
+    const onError = vi.fn();
+    const m = serverFn({ onError })
+      .use((async () => undefined) as never)
+      .mutation(() => 1);
+    expect(await m()).toMatchObject({ success: false, error: { code: "INTERNAL_ERROR" } });
+    expect(String(onError.mock.calls[0]?.[0])).toContain("returned without calling next()");
   });
 
   it("works without input, ignoring any FormData sent", async () => {

@@ -2,27 +2,56 @@
 import { describe, expectTypeOf, it } from "vitest";
 import { useActionState } from "react";
 import { z } from "zod";
-import { type ActionResult, createMiddleware, serverFn } from "../src/index";
+import { type ActionResult, type MiddlewareOptions, createMiddleware, serverFn } from "../src/index";
+import { redirect } from "next/navigation";
 
 type User = { id: string; role: "admin" | "user" };
 const fn = serverFn();
-const auth = createMiddleware(async () => ({ user: { id: "1", role: "admin" } as User }));
+const auth = createMiddleware(async ({ next }) => next({ ctx: { user: { id: "1", role: "admin" } as User } }));
 const authedFn = fn.use(auth);
 
 describe("types", () => {
-  it.skip("ctx accumulates through .use()", () => {
+  it.skip("ctx accumulates through .use() and next({ ctx })", () => {
     fn.query(({ ctx }) => expectTypeOf(ctx).toEqualTypeOf<{}>());
     authedFn.query(({ ctx }) => expectTypeOf(ctx).toEqualTypeOf<{ user: User }>());
     authedFn
-      .use(() => {}) // guard: no change
-      .use(({ ctx }) => ({ orgId: ctx.user.id }))
+      .use(async ({ next }) => next()) // guard / wrapper: no change
+      .use(async ({ ctx, next }) => next({ ctx: { orgId: ctx.user.id } }))
       .query(({ ctx }) => expectTypeOf(ctx).toEqualTypeOf<{ user: User; orgId: string }>());
 
+    // later ctx overrides earlier keys
+    fn.use(async ({ next }) => next({ ctx: { v: 1 } }))
+      .use(async ({ next }) => next({ ctx: { v: "s" } }))
+      .query(({ ctx }) => expectTypeOf(ctx).toEqualTypeOf<{ v: string }>());
+
+    // branches that redirect/throw don't affect the inferred ctx
+    fn.use(async ({ next }) => {
+      const s = Math.random() > 0.5 ? { id: "1" } : null;
+      if (!s) redirect("/login");
+      return next({ ctx: { session: s } });
+    }).query(({ ctx }) => expectTypeOf(ctx).toEqualTypeOf<{ session: { id: string } }>());
+
+    // next() result exposes data as unknown
+    fn.use(async ({ next }) => {
+      const r = await next();
+      expectTypeOf(r.data).toEqualTypeOf<unknown>();
+      return r;
+    });
+
     // reusable middleware that requires upstream ctx
-    const needsUser = createMiddleware(({ ctx }: { ctx: { user: User } }) => ({ isAdmin: ctx.user.role === "admin" }));
+    const needsUser = createMiddleware(async ({ ctx, next }: MiddlewareOptions<{ user: User }>) =>
+      next({ ctx: { isAdmin: ctx.user.role === "admin" } }),
+    );
     authedFn.use(needsUser).query(({ ctx }) => expectTypeOf(ctx.isAdmin).toEqualTypeOf<boolean>());
     // @ts-expect-error base fn has no user in ctx
     fn.use(needsUser);
+
+    // @ts-expect-error middleware must return next()'s result, not a plain object
+    fn.use(async () => ({ user: "x" }));
+    // @ts-expect-error forgetting to return next()
+    fn.use(async ({ next }) => {
+      await next();
+    });
   });
 
   it.skip("query args follow the schema", async () => {
